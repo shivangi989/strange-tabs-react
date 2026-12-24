@@ -1,28 +1,30 @@
-import { useState ,useEffect} from 'react'
-import { searchTabsSemantically } from '../../services/sessionService'
+import { useState, useEffect } from 'react'
 
-export default function StrangeSearch({ userId }) {
+const MODES = [
+  { id: 'smart', label: 'Smart' },
+  { id: 'meaning', label: 'Meaning' },
+  { id: 'keyword', label: 'Keyword' }
+]
+
+export default function StrangeSearch({ onSearch, onOpenTab }) {
   const [query, setQuery] = useState('')
+  const [mode, setMode] = useState('smart')
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
 
-
-    useEffect(() => {
-    if (query.trim().length === 0) {
-      setResults([])
-      setSearched(false)
-    }
+  // clear results when the box is emptied
+  useEffect(() => {
+    if (!query.trim()) { setResults([]); setSearched(false) }
   }, [query])
 
-  
-  const handleSearch = async () => {
-    if (!query.trim() || query.length < 3) return
+  const run = async (m = mode) => {
+    const q = query.trim()
+    if (q.length < 2) return
     setLoading(true)
     setSearched(true)
     try {
-      const matches = await searchTabsSemantically(query, userId)
-      setResults(matches)
+      setResults(await onSearch(q, m))
     } catch (err) {
       console.error('[StrangeSearch]', err)
       setResults([])
@@ -33,40 +35,60 @@ export default function StrangeSearch({ userId }) {
 
   return (
     <div className="w-full space-y-2 mb-4">
-        <div className="flex gap-2 mb-4">
-            <div className="relative flex-1">
-                <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                placeholder="Search by meaning, not keywords..."
-                className="w-full bg-slate-900/60 border border-orange-500/25 rounded-xl px-3 py-2.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500/70 focus:shadow-[0_0_12px_rgba(249,115,22,0.25)] transition-all"
-                />
-            </div>
-            <button
-                onClick={handleSearch}
-                disabled={loading}
-                className="px-4 py-2.5 bg-linear-to-r from-orange-600 to-amber-600 rounded-xl text-white text-xs font-bold disabled:opacity-40 shadow-[0_0_12px_rgba(249,115,22,0.2)]"
-            >
-                {loading ? '⟳' : '✦'}
-            </button>
-        </div>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && run()}
+          placeholder="Search your tabs..."
+          className="flex-1 bg-slate-900/60 border border-orange-500/25 rounded-xl px-3 py-2.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500/70 focus:shadow-[0_0_12px_rgba(249,115,22,0.25)] transition-all"
+        />
+        <button
+          onClick={() => run()}
+          disabled={loading || query.trim().length < 2}
+          className="px-4 py-2.5 bg-linear-to-r from-orange-600 to-amber-600 rounded-xl text-white text-xs font-bold disabled:opacity-40"
+        >
+          {loading ? '⟳' : '✦'}
+        </button>
+      </div>
+
+      <div className="flex gap-1">
+        {MODES.map(m => (
+          <button
+            key={m.id}
+            onClick={() => { setMode(m.id); if (query.trim()) run(m.id) }}
+            className={`px-2 py-0.5 rounded-full text-[9px] uppercase tracking-wider border transition-colors ${
+              mode === m.id
+                ? 'bg-orange-500/20 border-orange-500/50 text-orange-300'
+                : 'border-slate-800 text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
 
       {searched && (
         <div className="space-y-1.5">
-          {results.length === 0 && !loading && (
-            <p className="text-slate-500 text-[10px] text-center py-2">No matches found.</p>
+          {!loading && results.length === 0 && (
+            <p className="text-slate-500 text-[10px] text-center py-2">
+              No matches. Try Keyword mode, or the tab may not be indexed yet.
+            </p>
           )}
-          {results.map((tab) => (
+          {results.map((r) => (
             <div
-              key={tab.id}
-              onClick={() => chrome.tabs.create({ url: tab.url })}
-              className="p-2 bg-slate-900/40 border border-slate-800 rounded-lg hover:border-orange-500/30 cursor-pointer transition-all"
+              key={r.id}
+              onClick={() => onOpenTab(r.url)}
+              className="p-2.5 bg-slate-900/40 border border-slate-800 rounded-lg hover:border-orange-500/30 cursor-pointer transition-all"
             >
-              <p className="text-[11px] text-slate-200 truncate">{tab.title || tab.url}</p>
-              {tab.summary && <p className="text-[9px] text-slate-500 line-clamp-2 leading-snug ">{tab.summary}</p>}
-              <span className="text-[8px] text-orange-500/60">{Math.round(tab.similarity * 100)}% match</span>
+              <p className="text-[11px] text-slate-200 truncate">{r.title || r.url}</p>
+              {r.summary && (
+                <p className="text-[9px] text-slate-500 line-clamp-2 leading-snug mt-0.5">{r.summary}</p>
+              )}
+              <span className="text-[8px] text-orange-500/70 font-mono">
+                {r.matchType === 'keyword' ? 'keyword match' : `${Math.round(r.similarity * 100)}% match`}
+              </span>
             </div>
           ))}
         </div>
