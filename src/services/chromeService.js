@@ -42,8 +42,13 @@ export const chromeService = {
   restoreWorkspace: async (title, sessionTabs, color = 'orange', existingGroupId = null) => {
     if (!hasChrome()) return { groupId: null, reused: false }
 
-    if (existingGroupId != null && await chromeService.focusGroup(existingGroupId)) {
-      return { groupId: existingGroupId, reused: true }
+  const norm = (u = '') => u.replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/$/, '')
+    if (existingGroupId != null) {
+      const live = await chromeService.getGroupTabs(existingGroupId)
+      const wanted = new Set(sessionTabs.map(t => norm(t.url)))
+      if (live.some(t => wanted.has(norm(t.url))) && await chromeService.focusGroup(existingGroupId)) {
+        return { groupId: existingGroupId, reused: true }
+      }
     }
 
     const current = await chrome.tabs.query({ currentWindow: true })
@@ -90,17 +95,22 @@ export const chromeService = {
     return new Set(groups.map(g => g.id))
   },
 
-  getGroupTabs: async (groupId) => {
-    if (!hasChrome()) return []
-    try {
-      const tabs = await chrome.tabs.query({ groupId })
-      return tabs
-        .map(t => ({ id: t.id, url: t.url || t.pendingUrl || '', title: t.title }))
-        .filter(t => t.url && !t.url.startsWith('chrome://newtab') && t.url !== 'about:blank')
-    } catch {
-      return []
-    }
-  },
+getGroupTabs: async (groupId) => {
+  if (!hasChrome()) return []
+  try {
+    const tabs = await chrome.tabs.query({ groupId })
+    return tabs
+      .map(t => ({
+        id: t.id,
+        url: t.url || t.pendingUrl || '',
+        title: t.title,
+        loading: t.status === 'loading'
+      }))
+      .filter(t => t.url && !t.url.startsWith('chrome://newtab') && t.url !== 'about:blank')
+  } catch {
+    return []
+  }
+},
 
   // Uses the real group when we know it; falls back to URL matching.
   manipulateNativeGroup: async (sessionUrls, action, groupId = null) => {
@@ -145,8 +155,10 @@ export const chromeService = {
     await chrome.storage.local.set({ dismissedDrift: { ...cur, [sessionId]: signature } })
   },
 
-  storeAuthToken: (token) => {
-    if (hasChrome() && token) chrome.storage.local.set({ supabaseAccessToken: token })
+storeAuthToken: (token) => {
+    if (!hasChrome()) return
+    if (token) chrome.storage.local.set({ supabaseAccessToken: token })
+    else chrome.storage.local.remove('supabaseAccessToken')
   },
   startBackgroundAI: async (token) => {
     if (!hasChrome() || !token) return
