@@ -8,6 +8,7 @@ import { useWorkspace } from './hooks/useWorkspace'
 import { useGroupStatus } from './hooks/useGroupStatus'
 import Header from './components/layout/Header'
 import SessionList from './components/session/SessionList'
+import UnsavedGroups from './components/session/UnsavedGroups'
 import AuthUI from './components/auth/AuthUI'
 import TabSelector from './components/tabs/TabSelector'
 import Mystics from './components/common/Mystics'
@@ -31,7 +32,11 @@ function App() {
   }
 
   const workspace = useWorkspace(user, stats.sessionRestoreCounts, notify)
-  const groups = useGroupStatus(workspace.sessions, workspace.applyGroupDrift)
+  const groups = useGroupStatus(workspace.sessions, {
+    enabled: workspace.loaded,
+    onApply: workspace.applyGroupDrift,
+    onRevert: workspace.revertGroupDrift
+  })
 
   // ── Auth (also hands the fresh token to the background worker) ──
   useEffect(() => {
@@ -49,8 +54,9 @@ function App() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // ── On login: load sessions, clean old jobs, resume any unfinished AI jobs ──
+  // ── On login: load sessions, clean old jobs, resume unfinished AI jobs ──
   useEffect(() => {
+    drained.current = false
     if (!user) return
     workspace.syncWorkspaces()
     cleanOldJobs().catch(() => {})
@@ -59,12 +65,12 @@ function App() {
     })
   }, [user])
 
-  // ── Once sessions are loaded: apply renames/recolors done in the browser while closed ──
+  // ── Once sessions are loaded: apply renames/recolors done in the browser while the popup was closed ──
   useEffect(() => {
-    if (!user || drained.current || workspace.sessions.length === 0) return
+    if (!user || drained.current || !workspace.loaded) return
     drained.current = true
     workspace.drainBrowserUpdates()
-  }, [user, workspace.sessions])
+  }, [user, workspace.loaded])
 
   const openSelector = async () => {
     const tabs = await chromeService.getAvailableTabs()
@@ -115,6 +121,8 @@ function App() {
               Conjure Workspace
             </button>
 
+            <UnsavedGroups groups={groups.unlinkedGroups} onImport={workspace.importGroup} />
+
             <div className="flex items-center justify-between px-3 py-2 mb-4 bg-slate-900/10 rounded-lg border border-slate-800/30">
               <span className="text-[9px] text-slate-500 uppercase font-medium tracking-wide">Clean Slate Protocol</span>
               <button onClick={() => workspace.setCleanSlate(!workspace.cleanSlate)} className={`w-7 h-3.5 rounded-full transition-colors ${workspace.cleanSlate ? 'bg-orange-500' : 'bg-slate-800'} relative`}>
@@ -138,22 +146,27 @@ function App() {
 
             <StrangeSearch
               onSearch={(q, mode) => searchTabs(q, user.id, mode)}
-              onOpenTab={chromeService.openTab}
+              onOpenTab={(url) => chromeService.focusOrOpen(url)}
             />
 
             <SessionList
               sessions={workspace.sessions}
+              groupStatus={groups.status}
               onDelete={workspace.handleDelete}
-              onRestore={(id) => { workspace.handleRestore(id); trackRestore(id) }}
+              onRestore={async (id) => {
+                const reused = await workspace.handleRestore(id)
+                if (reused === false) trackRestore(id)   // only count real restores, not "focus"
+              }}
               onRename={workspace.handleRename}
               onRemoveTab={workspace.onRemoveTab}
               onUngroup={workspace.handleUngroup}
               onCloseGroup={workspace.handleCloseGroup}
               onAppendTab={workspace.handleAppendCurrentTab}
               onColorChange={workspace.handleColorChange}
-              groupStatus={groups.status}
               onApplyDrift={groups.applyDrift}
+              onRevertDrift={groups.revertDrift}
               onDismissDrift={groups.dismissDrift}
+              onOpenTab={(url, groupId) => chromeService.focusOrOpen(url, groupId)}
             />
 
             {showSelector && (

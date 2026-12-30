@@ -15,7 +15,9 @@ export default function SessionList({
     // NEW PROPS
     groupStatus,
     onApplyDrift,
-    onDismissDrift
+    onDismissDrift,
+    onRevertDrift,
+    onOpenTab
 }) {
 
     if (sessions.length === 0) {
@@ -60,6 +62,8 @@ export default function SessionList({
                     // NEW: Pass group synchronization handlers
                     onApplyDrift={onApplyDrift}
                     onDismissDrift={onDismissDrift}
+                    onRevertDrift={onRevertDrift}  
+                    onOpenTab={onOpenTab}
                 />
 
             ))}

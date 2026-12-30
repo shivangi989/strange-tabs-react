@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
 
 const MODES = [
-  { id: 'smart', label: 'Smart' },
-  { id: 'meaning', label: 'Meaning' },
-  { id: 'keyword', label: 'Keyword' }
+  { id: 'smart', label: 'Smart', tip: 'Keyword + meaning together' },
+  { id: 'meaning', label: 'Meaning', tip: 'Find tabs by what they are about' },
+  { id: 'keyword', label: 'Keyword', tip: 'Exact words in title, URL or summary' }
 ]
 
 export default function StrangeSearch({ onSearch, onOpenTab }) {
@@ -13,7 +13,6 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
 
-  // clear results when the box is emptied
   useEffect(() => {
     if (!query.trim()) { setResults([]); setSearched(false) }
   }, [query])
@@ -33,6 +32,8 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
     }
   }
 
+  const canSearch = query.trim().length >= 2 && !loading
+
   return (
     <div className="w-full space-y-2 mb-4">
       <div className="flex gap-2">
@@ -42,12 +43,13 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && run()}
           placeholder="Search your tabs..."
-          className="flex-1 bg-slate-900/60 border border-orange-500/25 rounded-xl px-3 py-2.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500/70 focus:shadow-[0_0_12px_rgba(249,115,22,0.25)] transition-all"
+          className="flex-1 bg-slate-900/60 border border-orange-500/25 hover:border-orange-500/50 rounded-xl px-3 py-2.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500/70 focus:shadow-[0_0_12px_rgba(249,115,22,0.25)] transition-all"
         />
         <button
           onClick={() => run()}
-          disabled={loading || query.trim().length < 2}
-          className="px-4 py-2.5 bg-linear-to-r from-orange-600 to-amber-600 rounded-xl text-white text-xs font-bold disabled:opacity-40"
+          disabled={!canSearch}
+          title={canSearch ? 'Search' : 'Type at least 2 characters'}
+          className="px-4 py-2.5 bg-linear-to-r from-orange-600 to-amber-600 rounded-xl text-white text-xs font-bold transition-all hover:brightness-110 hover:shadow-[0_0_14px_rgba(249,115,22,0.45)] active:scale-95 disabled:opacity-40 disabled:hover:brightness-100 disabled:hover:shadow-none"
         >
           {loading ? '⟳' : '✦'}
         </button>
@@ -57,11 +59,12 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
         {MODES.map(m => (
           <button
             key={m.id}
+            title={m.tip}
             onClick={() => { setMode(m.id); if (query.trim()) run(m.id) }}
             className={`px-2 py-0.5 rounded-full text-[9px] uppercase tracking-wider border transition-colors ${
               mode === m.id
                 ? 'bg-orange-500/20 border-orange-500/50 text-orange-300'
-                : 'border-slate-800 text-slate-500 hover:text-slate-300'
+                : 'border-slate-800 text-slate-500 hover:text-slate-200 hover:border-slate-600'
             }`}
           >
             {m.label}
@@ -80,12 +83,11 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
             <div
               key={r.id}
               onClick={() => onOpenTab(r.url)}
-              className="p-2.5 bg-slate-900/40 border border-slate-800 rounded-lg hover:border-orange-500/30 cursor-pointer transition-all"
+              title="Open or jump to this tab"
+              className="p-2.5 bg-slate-900/40 border border-slate-800 rounded-lg hover:border-orange-500/40 hover:bg-slate-900/70 cursor-pointer transition-all"
             >
               <p className="text-[11px] text-slate-200 truncate">{r.title || r.url}</p>
-              {r.summary && (
-                <p className="text-[9px] text-slate-500 line-clamp-2 leading-snug mt-0.5">{r.summary}</p>
-              )}
+              {r.summary && <p className="text-[9px] text-slate-500 line-clamp-2 leading-snug mt-0.5">{r.summary}</p>}
               <span className="text-[8px] text-orange-500/70 font-mono">
                 {r.matchType === 'keyword' ? 'keyword match' : `${Math.round(r.similarity * 100)}% match`}
               </span>

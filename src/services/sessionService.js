@@ -3,17 +3,13 @@ import { supabase } from '../lib/supabase'
 
 // ── Sessions ──
 export async function createSession(userId, session) {
-  const { data: sessionData, error: sessionError } = await supabase
-    .from('sessions').insert({ user_id: userId, title: session.title }).select().single()
-  if (sessionError) throw sessionError
-
-  const { data: tabsData, error: tabsError } = await supabase
-    .from('tabs')
-    .insert(session.tabs.map(t => ({ session_id: sessionData.id, url: t.url, title: t.title })))
-    .select()
-  if (tabsError) throw tabsError
-
-  return { ...sessionData, tabs: tabsData }
+  // one atomic database call (see the SQL above); userId is no longer needed because auth.uid() is used
+  const { data, error } = await supabase.rpc('create_session_with_tabs', {
+    p_title: session.title,
+    p_tabs: session.tabs.map(t => ({ url: t.url, title: t.title }))
+  })
+  if (error) throw error
+  return data   // { id, title, color, created_at, ..., tabs: [...] }
 }
 
 export async function fetchSessions(userId) {

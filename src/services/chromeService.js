@@ -1,7 +1,14 @@
 /* global chrome */
+import { urlKey, matchGroups } from '../utils/groupMatching'
+
 const hasChrome = () => typeof chrome !== 'undefined' && !!chrome.tabs
+const hasGroups = () => hasChrome() && !!chrome.tabGroups
+// storage.session is wiped on browser restart, which is exactly how long group IDs stay valid
+const sessionStore = () => (hasChrome() && chrome.storage?.session) || null
+const tabUrl = (t) => t.url || t.pendingUrl || ''
 
 export const chromeService = {
+  // ───────── tabs ─────────
   getAvailableTabs: async () => {
     if (!hasChrome()) return []
     const tabs = await chrome.tabs.query({ currentWindow: true, pinned: false })
@@ -14,8 +21,6 @@ export const chromeService = {
     return tab || null
   },
 
-  openTab: (url) => { if (hasChrome()) chrome.tabs.create({ url }) },
-
   extractFromTab: (tabId) => new Promise((resolve) => {
     if (!hasChrome()) return resolve('')
     const timer = setTimeout(() => resolve(''), 4000)
@@ -26,8 +31,27 @@ export const chromeService = {
     })
   }),
 
+  // Jump to an open tab with this URL (preferring the given group), else open it.
+  focusOrOpen: async (url, preferGroupId = null) => {
+    if (!hasChrome() || !url) return
+    const key = urlKey(url)
+    const all = await chrome.tabs.query({})
+    const matches = all.filter(t => urlKey(tabUrl(t)) === key)
+    const pick = (preferGroupId != null && matches.find(t => t.groupId === preferGroupId)) || matches[0]
+    if (pick) {
+      await chrome.tabs.update(pick.id, { active: true })
+      await chrome.windows.update(pick.windowId, { focused: true })
+      return
+    }
+    const created = await chrome.tabs.create({ url })
+    if (preferGroupId != null) {
+      try { await chrome.tabs.group({ tabIds: [created.id], groupId: preferGroupId }) } catch { /* group gone */ }
+    }
+  },
+
+  // ───────── groups ─────────
   groupCurrentTabs: async (tabIds, title, color = 'orange') => {
-    if (!hasChrome()) return null
+    if (!hasGroups()) return null
     try {
       const groupId = await chrome.tabs.group({ tabIds })
       await chrome.tabGroups.update(groupId, { title, color })
@@ -38,24 +62,23 @@ export const chromeService = {
     }
   },
 
-  // Returns { groupId, reused }. If the saved group is still open it is focused, never duplicated.
-  restoreWorkspace: async (title, sessionTabs, color = 'orange', existingGroupId = null) => {
-    if (!hasChrome()) return { groupId: null, reused: false }
+  // linkedGroupId comes from getLinks(). If that group is open we only focus it.
+  restoreWorkspace: async (title, sessionTabs, color = 'orange', linkedGroupId = null) => {
+    if (!hasGroups()) return { groupId: null, reused: false }
 
-  const norm = (u = '') => u.replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/$/, '')
-    if (existingGroupId != null) {
-      const live = await chromeService.getGroupTabs(existingGroupId)
-      const wanted = new Set(sessionTabs.map(t => norm(t.url)))
-      if (live.some(t => wanted.has(norm(t.url))) && await chromeService.focusGroup(existingGroupId)) {
-        return { groupId: existingGroupId, reused: true }
-      }
+    if (linkedGroupId != null && await chromeService.focusGroup(linkedGroupId)) {
+      return { groupId: linkedGroupId, reused: true }
     }
 
     const current = await chrome.tabs.query({ currentWindow: true })
+    const used = new Set()
     const ids = []
     for (const s of sessionTabs) {
-      const existing = current.find(t => t.url === s.url && t.groupId === -1 && !ids.includes(t.id))
-      if (existing) ids.push(existing.id)
+      if (!s.url) continue
+      const key = urlKey(s.url)
+      const existing = current.find(t =>
+        t.groupId === -1 && !t.pinned && !used.has(t.id) && urlKey(tabUrl(t)) === key)
+      if (existing) { used.add(existing.id); ids.push(existing.id) }
       else ids.push((await chrome.tabs.create({ url: s.url, active: false })).id)
     }
     if (!ids.length) return { groupId: null, reused: false }
@@ -66,7 +89,7 @@ export const chromeService = {
   },
 
   focusGroup: async (groupId) => {
-    if (!hasChrome() || groupId == null) return false
+    if (!hasGroups() || groupId == null) return false
     try {
       const tabs = await chrome.tabs.query({ groupId })
       if (!tabs.length) return false
@@ -80,55 +103,74 @@ export const chromeService = {
   },
 
   addTabToGroup: async (tabId, groupId) => {
-    if (!hasChrome()) return
+    if (!hasGroups() || groupId == null) return
     try { await chrome.tabs.group({ tabIds: [tabId], groupId }) } catch { /* group gone */ }
   },
 
   setGroupMeta: async (groupId, meta) => {
-    if (!hasChrome() || groupId == null) return
+    if (!hasGroups() || groupId == null) return
     try { await chrome.tabGroups.update(groupId, meta) } catch { /* group gone */ }
   },
 
-  getOpenGroupIds: async () => {
-    if (!hasChrome() || !chrome.tabGroups) return new Set()
-    const groups = await chrome.tabGroups.query({})
-    return new Set(groups.map(g => g.id))
+  getGroupMeta: async (groupId) => {
+    if (!hasGroups() || groupId == null) return null
+    try {
+      const g = await chrome.tabGroups.get(groupId)
+      return { title: g.title || '', color: g.color }
+    } catch {
+      return null
+    }
   },
 
-getGroupTabs: async (groupId) => {
-  if (!hasChrome()) return []
-  try {
+  ungroupGroup: async (groupId) => {
+    if (!hasGroups() || groupId == null) return false
     const tabs = await chrome.tabs.query({ groupId })
-    return tabs
-      .map(t => ({
-        id: t.id,
-        url: t.url || t.pendingUrl || '',
-        title: t.title,
-        loading: t.status === 'loading'
-      }))
-      .filter(t => t.url && !t.url.startsWith('chrome://newtab') && t.url !== 'about:blank')
-  } catch {
-    return []
-  }
-},
-
-  // Uses the real group when we know it; falls back to URL matching.
-  manipulateNativeGroup: async (sessionUrls, action, groupId = null) => {
-    if (!hasChrome()) return false
-    let tabs = []
-    if (groupId != null) {
-      try { tabs = await chrome.tabs.query({ groupId }) } catch { tabs = [] }
-    }
-    if (!tabs.length) {
-      const all = await chrome.tabs.query({ currentWindow: true })
-      const wanted = new Set(sessionUrls)
-      tabs = all.filter(t => wanted.has(t.url))
-    }
-    const ids = tabs.map(t => t.id)
-    if (!ids.length) return false
-    if (action === 'ungroup') await chrome.tabs.ungroup(ids)
-    else if (action === 'close') await chrome.tabs.remove(ids)
+    if (!tabs.length) return false
+    await chrome.tabs.ungroup(tabs.map(t => t.id))
     return true
+  },
+
+  closeGroup: async (groupId) => {
+    if (!hasGroups() || groupId == null) return false
+    const tabs = await chrome.tabs.query({ groupId })
+    if (!tabs.length) return false
+    // never leave a window empty (that would close the window)
+    const windowTabs = await chrome.tabs.query({ windowId: tabs[0].windowId })
+    if (windowTabs.length === tabs.length) {
+      await chrome.tabs.create({ windowId: tabs[0].windowId, url: 'chrome://newtab' })
+    }
+    await chrome.tabs.remove(tabs.map(t => t.id))
+    return true
+  },
+
+  // Make the live group match the saved version: reopen missing tabs, ungroup extra ones (they stay open).
+  revertGroup: async (groupId, missingSavedTabs, extraLiveTabs) => {
+    if (!hasGroups() || groupId == null) return
+    const extraIds = extraLiveTabs.map(t => t.id).filter(Boolean)
+    if (extraIds.length) await chrome.tabs.ungroup(extraIds)
+    let windowId
+    try { windowId = (await chrome.tabGroups.get(groupId)).windowId } catch { return }
+    for (const t of missingSavedTabs) {
+      const tab = await chrome.tabs.create({ url: t.url, active: false, windowId })
+      await chrome.tabs.group({ tabIds: [tab.id], groupId })
+    }
+  },
+
+  // Used when a tab is removed from / restored to a saved session while its group is open.
+  removeUrlFromGroup: async (groupId, url) => {
+    if (!hasGroups() || groupId == null) return
+    const key = urlKey(url)
+    const tabs = await chrome.tabs.query({ groupId })
+    const ids = tabs.filter(t => urlKey(tabUrl(t)) === key).map(t => t.id)
+    if (ids.length) await chrome.tabs.ungroup(ids)
+  },
+
+  addUrlToGroup: async (groupId, url) => {
+    if (!hasGroups() || groupId == null) return
+    const key = urlKey(url)
+    const tabs = await chrome.tabs.query({})
+    const t = tabs.find(x => x.groupId === -1 && urlKey(tabUrl(x)) === key)
+    if (t) await chrome.tabs.group({ tabIds: [t.id], groupId })
   },
 
   clearWorkspace: async (tabIds) => {
@@ -137,7 +179,78 @@ getGroupTabs: async (groupId) => {
     await chrome.tabs.remove(tabIds)
   },
 
-  // Written by background.js while the popup was closed.
+  // ───────── linking sessions to live groups ─────────
+  snapshotGroups: async () => {
+    if (!hasGroups()) return []
+    const [groups, tabs] = await Promise.all([chrome.tabGroups.query({}), chrome.tabs.query({})])
+    return groups.map(g => ({
+      id: g.id,
+      title: g.title || '',
+      color: g.color,
+      tabs: tabs
+        .filter(t => t.groupId === g.id)
+        .map(t => ({ id: t.id, url: tabUrl(t), title: t.title, loading: t.status === 'loading' }))
+    }))
+  },
+
+  getLinkHints: async () => {
+    const store = sessionStore()
+    if (!store) return {}
+    const { groupLinks = {} } = await store.get('groupLinks')
+    return groupLinks
+  },
+
+  saveLinkHints: async (links, evaluatedIds) => {
+    const store = sessionStore()
+    if (!store) return
+    const { groupLinks = {} } = await store.get('groupLinks')
+    for (const id of evaluatedIds) {
+      if (links[id] !== undefined) groupLinks[id] = links[id]
+      else delete groupLinks[id]
+    }
+    await store.set({ groupLinks })
+  },
+
+  setLinkHint: async (sessionId, groupId) => {
+    const store = sessionStore()
+    if (!store) return
+    const { groupLinks = {} } = await store.get('groupLinks')
+    groupLinks[sessionId] = groupId
+    await store.set({ groupLinks })
+  },
+
+  clearLinkHint: async (sessionId) => {
+    const store = sessionStore()
+    if (!store) return
+    const { groupLinks = {} } = await store.get('groupLinks')
+    delete groupLinks[sessionId]
+    await store.set({ groupLinks })
+  },
+
+  // The one question the whole app asks: which live group is this session right now?
+  getLinks: async (sessions) => {
+    const [groups, hints] = await Promise.all([chromeService.snapshotGroups(), chromeService.getLinkHints()])
+    const links = matchGroups(sessions, groups, hints)
+    await chromeService.saveLinkHints(links, sessions.map(s => s.id))
+    return { links, groups }
+  },
+
+  // Calls cb (unthrottled) whenever tabs or groups change. Returns an unsubscribe function.
+  onBrowserChange: (cb) => {
+    if (!hasGroups()) return () => {}
+    const onTabUpdated = (_id, info) => {
+      if ('groupId' in info || 'url' in info || info.status === 'complete') cb()
+    }
+    const subs = [
+      [chrome.tabGroups.onCreated, cb], [chrome.tabGroups.onRemoved, cb], [chrome.tabGroups.onUpdated, cb],
+      [chrome.tabs.onUpdated, onTabUpdated], [chrome.tabs.onRemoved, cb],
+      [chrome.tabs.onAttached, cb], [chrome.tabs.onDetached, cb]
+    ]
+    subs.forEach(([ev, fn]) => ev.addListener(fn))
+    return () => subs.forEach(([ev, fn]) => ev.removeListener(fn))
+  },
+
+  // Written by background.js while the popup was closed
   takePendingGroupUpdates: async () => {
     if (!hasChrome()) return []
     const { pendingGroupUpdates = [] } = await chrome.storage.local.get('pendingGroupUpdates')
@@ -145,6 +258,7 @@ getGroupTabs: async (groupId) => {
     return pendingGroupUpdates
   },
 
+  // ───────── "Ignore" memory ─────────
   getDismissed: async () => {
     if (!hasChrome()) return {}
     const { dismissedDrift = {} } = await chrome.storage.local.get('dismissedDrift')
@@ -154,8 +268,15 @@ getGroupTabs: async (groupId) => {
     const cur = await chromeService.getDismissed()
     await chrome.storage.local.set({ dismissedDrift: { ...cur, [sessionId]: signature } })
   },
+  clearDismissed: async (sessionId) => {
+    const cur = await chromeService.getDismissed()
+    if (!(sessionId in cur)) return
+    delete cur[sessionId]
+    await chrome.storage.local.set({ dismissedDrift: cur })
+  },
 
-storeAuthToken: (token) => {
+  // ───────── auth token for the background worker ─────────
+  storeAuthToken: (token) => {
     if (!hasChrome()) return
     if (token) chrome.storage.local.set({ supabaseAccessToken: token })
     else chrome.storage.local.remove('supabaseAccessToken')
