@@ -6,7 +6,7 @@ const MODES = [
   { id: 'keyword', label: 'Keyword', tip: 'Exact words in title, URL or summary' }
 ]
 
-export default function StrangeSearch({ onSearch, onOpenTab }) {
+export default function StrangeSearch({ onSearch, onOpenTab, showModes = true }) {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState('smart')
   const [results, setResults] = useState([])
@@ -42,7 +42,7 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && run()}
-          placeholder="Search your tabs..."
+          placeholder={showModes ? 'Search your tabs...' : 'Search titles and addresses...'}
           className="flex-1 bg-slate-900/60 border border-orange-500/25 hover:border-orange-500/50 rounded-xl px-3 py-2.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500/70 focus:shadow-[0_0_12px_rgba(249,115,22,0.25)] transition-all"
         />
         <button
@@ -55,28 +55,32 @@ export default function StrangeSearch({ onSearch, onOpenTab }) {
         </button>
       </div>
 
-      <div className="flex gap-1">
-        {MODES.map(m => (
-          <button
-            key={m.id}
-            title={m.tip}
-            onClick={() => { setMode(m.id); if (query.trim()) run(m.id) }}
-            className={`px-2 py-0.5 rounded-full text-[9px] uppercase tracking-wider border transition-colors ${
-              mode === m.id
-                ? 'bg-orange-500/20 border-orange-500/50 text-orange-300'
-                : 'border-slate-800 text-slate-500 hover:text-slate-200 hover:border-slate-600'
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
+      {showModes && (
+        <div className="flex gap-1">
+          {MODES.map(m => (
+            <button
+              key={m.id}
+              title={m.tip}
+              onClick={() => { setMode(m.id); if (query.trim()) run(m.id) }}
+              className={`px-2 py-0.5 rounded-full text-[9px] uppercase tracking-wider border transition-colors ${
+                mode === m.id
+                  ? 'bg-orange-500/20 border-orange-500/50 text-orange-300'
+                  : 'border-slate-800 text-slate-500 hover:text-slate-200 hover:border-slate-600'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {searched && (
         <div className="space-y-1.5">
           {!loading && results.length === 0 && (
             <p className="text-slate-500 text-[10px] text-center py-2">
-              No matches. Try Keyword mode, or the tab may not be indexed yet.
+              {showModes
+                ? 'No matches. Try Keyword mode, or the tab may not be indexed yet.'
+                : 'No matches. Try fewer or different words.'}
             </p>
           )}
           {results.map((r) => (

@@ -1,4 +1,5 @@
 /* global chrome */
+import { FEATURES } from '../config'
 import { urlKey, matchGroups } from '../utils/groupMatching'
 
 const hasChrome = () => typeof chrome !== 'undefined' && !!chrome.tabs
@@ -21,15 +22,15 @@ export const chromeService = {
     return tab || null
   },
 
-  extractFromTab: (tabId) => new Promise((resolve) => {
-    if (!hasChrome()) return resolve('')
-    const timer = setTimeout(() => resolve(''), 4000)
-    chrome.tabs.sendMessage(tabId, { type: 'EXTRACT_CONTENT' }, (response) => {
-      clearTimeout(timer)
-      if (chrome.runtime.lastError) return resolve('')
-      resolve(response?.content || '')
-    })
-  }),
+extractFromTab: (tabId) => new Promise((resolve) => {
+  if (!FEATURES.ai || !hasChrome()) return resolve('')
+  const timer = setTimeout(() => resolve(''), 4000)
+  chrome.tabs.sendMessage(tabId, { type: 'EXTRACT_CONTENT' }, (response) => {
+    clearTimeout(timer)
+    if (chrome.runtime.lastError) return resolve('')
+    resolve(response?.content || '')
+  })
+}),
 
   // Jump to an open tab with this URL (preferring the given group), else open it.
   focusOrOpen: async (url, preferGroupId = null) => {
@@ -268,12 +269,29 @@ export const chromeService = {
     const cur = await chromeService.getDismissed()
     await chrome.storage.local.set({ dismissedDrift: { ...cur, [sessionId]: signature } })
   },
-  clearDismissed: async (sessionId) => {
+ clearDismissed: async (sessionId) => {
     const cur = await chromeService.getDismissed()
     if (!(sessionId in cur)) return
     delete cur[sessionId]
     await chrome.storage.local.set({ dismissedDrift: cur })
+  },                                    // ← comma here
+
+  // ───────── first-run flag ─────────
+  isOnboarded: async () => {
+    if (!hasChrome()) return true
+    const { onboardingDone } = await chrome.storage.local.get('onboardingDone')
+    return !!onboardingDone
   },
+  setOnboarded: () => { if (hasChrome()) chrome.storage.local.set({ onboardingDone: true }) },
+
+  // called on sign-out so the next account on this browser starts clean
+  clearAccountData: async () => {
+    if (!hasChrome()) return
+    await chrome.storage.local.remove(['pendingGroupUpdates', 'dismissedDrift', 'supabaseAccessToken'])
+    if (chrome.storage.session) await chrome.storage.session.remove('groupLinks')
+  },
+
+  // 
 
   // ───────── auth token for the background worker ─────────
   storeAuthToken: (token) => {

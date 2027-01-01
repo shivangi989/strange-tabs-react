@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { SESSION_COLORS } from '../common/sessionColors'
 
+
 const CHIPS = {
   saved: { label: 'Saved only', cls: 'text-slate-400 border-slate-700', tip: 'Not open in this browser right now' },
   open:  { label: '● Open', cls: 'text-emerald-400 border-emerald-500/40', tip: 'Open here and matches the saved version' },
@@ -37,6 +38,18 @@ const SessionItem = ({
   const [showColors, setShowColors] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const menuRef = useRef(null)
+  const [renaming, setRenaming] = useState(false)
+const [draft, setDraft] = useState('')
+const renameDone = useRef(false)
+const startRename = () => { renameDone.current = false; setDraft(session.title); setRenaming(true) }
+const commitRename = () => {
+  if (renameDone.current) return
+  renameDone.current = true
+  setRenaming(false)
+  const name = draft.trim()
+  if (name && name !== session.title) onRename(session.id, name)
+}
+const cancelRename = () => { renameDone.current = true; setRenaming(false) }
 
   const color = SESSION_COLORS[session.color] || SESSION_COLORS.orange
   const isOpen = !!groupStatus?.isOpen
@@ -78,9 +91,22 @@ const SessionItem = ({
           <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${color.dot}`} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <h3 className="text-slate-200 font-bold text-xs truncate group-hover:text-orange-400/90 transition-colors tracking-wide">
-                {session.title}
-              </h3>
+{renaming ? (
+  <input
+    autoFocus
+    value={draft}
+    maxLength={60}
+    onChange={(e) => setDraft(e.target.value)}
+    onClick={(e) => e.stopPropagation()}
+    onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') cancelRename() }}
+    onBlur={commitRename}
+    className="w-full bg-slate-950 border border-orange-500/50 rounded px-1.5 py-0.5 text-xs text-slate-100 focus:outline-none"
+  />
+) : (
+  <h3 className="text-slate-200 font-bold text-xs truncate group-hover:text-orange-400/90 transition-colors tracking-wide">
+    {session.title}
+  </h3>
+)}
               <span title={chip.tip} className={`shrink-0 px-1.5 py-px rounded-full border text-[8px] font-mono ${chip.cls}`}>
                 {chip.label}
               </span>
@@ -105,7 +131,7 @@ const SessionItem = ({
             <div className={`absolute right-0 ${dropUp ? 'bottom-9' : 'top-9'} w-52 z-40 p-1.5 rounded-xl border border-orange-500/30 bg-slate-950/95 backdrop-blur shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-fade-in`}>
               <p className="px-3 pt-1 pb-1.5 text-[8px] font-bold tracking-[0.2em] text-orange-400">✧ SANCTUM COMMANDS</p>
 
-              <MenuItem icon="✎" label="Rename Workspace" onClick={run(() => onRename(session.id))} />
+              <MenuItem icon="✎" label="Rename Workspace" onClick={run(startRename)} />
               <MenuItem icon="◉" label="Change Portal Color" onClick={() => setShowColors(v => !v)} />
               {showColors && (
                 <div className="flex flex-wrap gap-2 px-3 py-2">

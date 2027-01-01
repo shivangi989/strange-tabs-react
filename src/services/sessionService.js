@@ -121,13 +121,14 @@ export async function cleanOldJobs() {
   await supabase.from('ai_jobs').delete().in('status', ['done', 'failed']).lt('created_at', cutoff)
 }
 
+const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&')
 // ── Search: smart = keyword + meaning, merged ──
 export async function searchTabs(query, userId, mode = 'smart') {
   const q = query.trim()
 
   const keyword = async () => {
     const { data, error } = await supabase.rpc('search_tabs_keyword',
-      { search_text: q, match_user_id: userId, match_count: 8 })
+      { search_text: escapeLike(q), match_user_id: userId, match_count: 8 })
     if (error) { console.error('[search] keyword', error); return [] }
     return (data ?? []).map(r => ({ ...r, matchType: 'keyword' }))
   }

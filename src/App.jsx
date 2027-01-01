@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import './App.css'
+import { FEATURES } from './config'
 import { supabase } from './lib/supabase'
 import { chromeService } from './services/chromeService'
 import { searchTabs, cleanOldJobs } from './services/sessionService'
@@ -8,21 +9,28 @@ import { useWorkspace } from './hooks/useWorkspace'
 import { useGroupStatus } from './hooks/useGroupStatus'
 import Header from './components/layout/Header'
 import SessionList from './components/session/SessionList'
+import SessionSkeleton from './components/session/SessionSkeleton'
 import UnsavedGroups from './components/session/UnsavedGroups'
 import AuthUI from './components/auth/AuthUI'
 import TabSelector from './components/tabs/TabSelector'
 import Mystics from './components/common/Mystics'
+import Onboarding from './components/common/Onboarding'
 import EyeOfAgamotto from './components/common/EyeOfAgamotto'
 import StrangeSearch from './components/search/StrangeSearch'
 
 function App() {
   const [user, setUser] = useState(null)
+  const [recovering, setRecovering] = useState(false)   // true between "reset code accepted" and "new password set"
   const [loading, setLoading] = useState(true)
   const [notification, setNotification] = useState('')
+  const [onboarded, setOnboarded] = useState(true)
   const [showSelector, setShowSelector] = useState(false)
   const [availableTabs, setAvailableTabs] = useState([])
   const [selectedTabs, setSelectedTabs] = useState([])
   const drained = useRef(false)
+
+  // During a password reset the session exists but the user must not see the dashboard yet.
+  const activeUser = recovering ? null : user
 
   const { stats, trackSave, trackRestore } = useAnalytics()
 
@@ -31,46 +39,51 @@ function App() {
     setTimeout(() => setNotification(''), 3000)
   }
 
-  const workspace = useWorkspace(user, stats.sessionRestoreCounts, notify)
+  const workspace = useWorkspace(activeUser, stats.sessionRestoreCounts, notify)
   const groups = useGroupStatus(workspace.sessions, {
     enabled: workspace.loaded,
     onApply: workspace.applyGroupDrift,
     onRevert: workspace.revertGroupDrift
   })
 
-  // ── Auth (also hands the fresh token to the background worker) ──
+  // ── Auth ──
   useEffect(() => {
     const init = async () => {
       const { data } = await supabase.auth.getSession()
       setUser(data.session?.user ?? null)
-      chromeService.storeAuthToken(data.session?.access_token)
+      chromeService.storeAuthToken(FEATURES.ai ? data.session?.access_token : null)
       setLoading(false)
     }
     init()
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true)
+      if (event === 'SIGNED_OUT') { setRecovering(false); chromeService.clearAccountData() }
       setUser(session?.user ?? null)
-      chromeService.storeAuthToken(session?.access_token)
+      chromeService.storeAuthToken(FEATURES.ai ? session?.access_token : null)
     })
     return () => subscription.unsubscribe()
   }, [])
 
-  // ── On login: load sessions, clean old jobs, resume unfinished AI jobs ──
+  // ── On login ──
   useEffect(() => {
     drained.current = false
-    if (!user) return
+    if (!activeUser) return
     workspace.syncWorkspaces()
-    cleanOldJobs().catch(() => {})
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) chromeService.startBackgroundAI(data.session.access_token)
-    })
-  }, [user])
+    chromeService.isOnboarded().then(setOnboarded)
+    if (FEATURES.ai) {
+      cleanOldJobs().catch(() => {})
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) chromeService.startBackgroundAI(data.session.access_token)
+      })
+    }
+  }, [activeUser?.id])
 
   // ── Once sessions are loaded: apply renames/recolors done in the browser while the popup was closed ──
   useEffect(() => {
-    if (!user || drained.current || !workspace.loaded) return
+    if (!activeUser || drained.current || !workspace.loaded) return
     drained.current = true
     workspace.drainBrowserUpdates()
-  }, [user, workspace.loaded])
+  }, [activeUser?.id, workspace.loaded])
 
   const openSelector = async () => {
     const tabs = await chromeService.getAvailableTabs()
@@ -97,21 +110,25 @@ function App() {
       )}
 
       <div className="flex-1 p-4 overflow-y-auto custom-scrollbar relative z-10">
-        {!user ? (
+        {!activeUser ? (
           <div className="flex flex-col items-center justify-center text-center py-6">
             <div className="relative flex items-center justify-center mb-6">
               <EyeOfAgamotto onClick={() => {}} />
             </div>
-            <h2 className="text-base font-bold text-orange-400 tracking-wider mb-2">Identify Yourself, Sorcerer</h2>
+            <h2 className="text-base font-bold text-orange-400 tracking-wider mb-2">
+              {recovering ? 'Reforge Your Passphrase' : 'Identify Yourself, Sorcerer'}
+            </h2>
             <p className="text-[11px] text-slate-400 mb-6 px-2 leading-relaxed">
-              Your digital relics cannot be synced across the multiverse without an established identity. Bind your tabs to your spirit.
+              {recovering
+                ? 'Your code was accepted. Choose a new passphrase to finish.'
+                : 'Your digital relics cannot be synced across the multiverse without an established identity. Bind your tabs to your spirit.'}
             </p>
-            <AuthUI />
+            <AuthUI recovering={recovering} onRecoveryDone={() => setRecovering(false)} notify={notify} />
           </div>
         ) : (
           <>
             <div className="flex items-center justify-between mb-4 p-2.5 bg-slate-900/40 rounded-xl border border-slate-800/80">
-              <span className="text-[10px] font-mono text-slate-400 truncate w-40">{user.email}</span>
+              <span className="text-[10px] font-mono text-slate-400 truncate w-40">{activeUser.email}</span>
               <button onClick={() => supabase.auth.signOut()} className="text-[10px] text-red-400/80 hover:text-red-400 font-bold uppercase tracking-wider transition-colors">
                 Banish Session
               </button>
@@ -120,6 +137,10 @@ function App() {
             <button onClick={openSelector} className="w-full bg-linear-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 py-3 rounded-xl mb-4 font-bold text-xs uppercase tracking-widest transition-all shadow-[0_0_15px_rgba(249,115,22,0.15)] active:scale-[0.98] conjure-btn">
               Conjure Workspace
             </button>
+
+            {!onboarded && workspace.loaded && (
+              <Onboarding onDone={() => { chromeService.setOnboarded(); setOnboarded(true) }} />
+            )}
 
             <UnsavedGroups groups={groups.unlinkedGroups} onImport={workspace.importGroup} />
 
@@ -137,7 +158,7 @@ function App() {
               </div>
             )}
 
-            {workspace.indexStats.missing > 0 && (
+            {FEATURES.ai && workspace.indexStats.missing > 0 && (
               <div className="mb-3 p-2 rounded-xl border border-amber-500/30 bg-amber-500/5 text-[10px] text-amber-200 flex items-center justify-between gap-2">
                 <span>{workspace.indexStats.missing} of {workspace.indexStats.total} tabs aren't searchable yet</span>
                 <button onClick={workspace.reindexMissing} className="font-bold text-amber-300 hover:underline shrink-0">Index now</button>
@@ -145,29 +166,39 @@ function App() {
             )}
 
             <StrangeSearch
-              onSearch={(q, mode) => searchTabs(q, user.id, mode)}
+              showModes={FEATURES.ai}
+              onSearch={(q, mode) => searchTabs(q, activeUser.id, FEATURES.ai ? mode : 'keyword')}
               onOpenTab={(url) => chromeService.focusOrOpen(url)}
             />
 
-            <SessionList
-              sessions={workspace.sessions}
-              groupStatus={groups.status}
-              onDelete={workspace.handleDelete}
-              onRestore={async (id) => {
-                const reused = await workspace.handleRestore(id)
-                if (reused === false) trackRestore(id)   // only count real restores, not "focus"
-              }}
-              onRename={workspace.handleRename}
-              onRemoveTab={workspace.onRemoveTab}
-              onUngroup={workspace.handleUngroup}
-              onCloseGroup={workspace.handleCloseGroup}
-              onAppendTab={workspace.handleAppendCurrentTab}
-              onColorChange={workspace.handleColorChange}
-              onApplyDrift={groups.applyDrift}
-              onRevertDrift={groups.revertDrift}
-              onDismissDrift={groups.dismissDrift}
-              onOpenTab={(url, groupId) => chromeService.focusOrOpen(url, groupId)}
-            />
+            {workspace.loadError ? (
+              <div className="p-3 rounded-xl border border-red-500/30 bg-red-500/5 text-[10px] text-red-200">
+                Couldn't load your workspaces. Check your connection.
+                <button onClick={workspace.syncWorkspaces} className="ml-2 font-bold text-red-300 hover:underline">Retry</button>
+              </div>
+            ) : !workspace.loaded ? (
+              <SessionSkeleton />
+            ) : (
+              <SessionList
+                sessions={workspace.sessions}
+                groupStatus={groups.status}
+                onDelete={workspace.handleDelete}
+                onRestore={async (id) => {
+                  const reused = await workspace.handleRestore(id)
+                  if (reused === false) trackRestore(id)   // count real restores, not "focus"
+                }}
+                onRename={workspace.handleRename}
+                onRemoveTab={workspace.onRemoveTab}
+                onUngroup={workspace.handleUngroup}
+                onCloseGroup={workspace.handleCloseGroup}
+                onAppendTab={workspace.handleAppendCurrentTab}
+                onColorChange={workspace.handleColorChange}
+                onApplyDrift={groups.applyDrift}
+                onRevertDrift={groups.revertDrift}
+                onDismissDrift={groups.dismissDrift}
+                onOpenTab={(url, groupId) => chromeService.focusOrOpen(url, groupId)}
+              />
+            )}
 
             {showSelector && (
               <TabSelector

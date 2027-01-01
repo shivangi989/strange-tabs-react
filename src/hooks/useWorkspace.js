@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { FEATURES } from '../config'
 import { chromeService } from '../services/chromeService'
 import { chromeColorOf, sessionColorFromChrome } from '../components/common/sessionColors'
 import { urlKey } from '../utils/groupMatching'
@@ -11,20 +12,22 @@ import {
 } from '../services/sessionService'
 
 const isIndexable = (url) => /^https?:\/\//.test(url || '')
+const FAIL = 'Something went wrong. Try again.'
 
 export function useWorkspace(user, sessionRestoreCounts, notify) {
   const [sessions, setSessions] = useState([])
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [cleanSlate, setCleanSlate] = useState(false)
   const [undoInfo, setUndoInfo] = useState(null)
   const [indexStats, setIndexStats] = useState({ total: 0, missing: 0 })
 
   useEffect(() => {
-    if (!user) { setSessions([]); setLoaded(false) }
+    if (!user) { setSessions([]); setLoaded(false); setLoadError(false) }
   }, [user])
 
   const refreshIndexStats = useCallback(async () => {
-    if (!user) return
+    if (!user || !FEATURES.ai) return
     try { setIndexStats(await getIndexStats(user.id)) }
     catch (err) { console.error('[stats]', err.message) }
   }, [user])
@@ -43,9 +46,11 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
         color: s.color || 'orange'
       })))
       setLoaded(true)
+      setLoadError(false)
       refreshIndexStats()
     } catch (err) {
       console.error('Sync failed:', err.message)
+      setLoadError(true)
     }
   }, [user, sessionRestoreCounts, refreshIndexStats])
 
@@ -55,8 +60,9 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
     return links[sessionId] ?? null
   }
 
-  // Queue for the background worker; if queueing fails, fall back to the popup.
+  // Queue for the background worker; does nothing while AI is off.
   const runInBackground = async (tabs, sessionId) => {
+    if (!FEATURES.ai) return
     const indexable = tabs.filter(t => isIndexable(t.url))
     if (!indexable.length) return
     const { data: { session } } = await supabase.auth.getSession()
@@ -88,7 +94,6 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       notify('Workspace Conjured! ✨')
       await syncWorkspaces()
 
-      // read page text while the tabs still exist
       const withContent = await Promise.all(created.tabs.map(async (saved) => {
         const original = tabs.find(t => t.url === saved.url)
         const content = original?.id ? await chromeService.extractFromTab(original.id) : ''
@@ -99,6 +104,7 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       if (cleanSlate) chromeService.clearWorkspace(tabs.map(t => t.id))
     } catch (err) {
       console.error('Save Error:', err.message)
+      notify(FAIL)
     }
   }
 
@@ -124,21 +130,27 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       await runInBackground(withContent, created.id)
     } catch (err) {
       console.error('Import Error:', err.message)
+      notify(FAIL)
     }
   }
 
-  // ── Restore (never opens the same group twice); returns true if it only focused an open group ──
+  // ── Restore. Returns true if it only focused an already-open group ──
   const handleRestore = async (id) => {
     const session = sessions.find(s => s.id === id)
     if (!session) return
     if (!session.tabs.length) { notify('This workspace has no tabs yet'); return }
-    const linked = await groupIdOf(id)
-    const { groupId, reused } = await chromeService.restoreWorkspace(
-      session.title, session.tabs, chromeColorOf(session.color), linked
-    )
-    if (groupId != null) await chromeService.setLinkHint(id, groupId)
-    notify(reused ? 'Already open — jumped to it 🌀' : 'Portals Opened! 🌀')
-    return reused
+    try {
+      const linked = await groupIdOf(id)
+      const { groupId, reused } = await chromeService.restoreWorkspace(
+        session.title, session.tabs, chromeColorOf(session.color), linked
+      )
+      if (groupId != null) await chromeService.setLinkHint(id, groupId)
+      notify(reused ? 'Already open — jumped to it 🌀' : 'Portals Opened! 🌀')
+      return reused
+    } catch (err) {
+      console.error('Restore Error:', err.message)
+      notify(FAIL)
+    }
   }
 
   const handleDelete = async (id, { closeTabs = false } = {}) => {
@@ -154,48 +166,69 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       notify('Erased from Reality! 🗑️')
     } catch (err) {
       console.error('Delete Error:', err.message)
+      notify(FAIL)
     }
   }
 
-  const handleRename = async (id) => {
-    const name = prompt('Rename this Portal:')
-    if (!name) return
-    await renameSession(id, name)
-    setSessions(prev => prev.map(s => s.id === id ? { ...s, title: name } : s))
-    await chromeService.setGroupMeta(await groupIdOf(id), { title: name })
-    notify('Renamed in the Multiverse ✨')
+  const handleRename = async (id, name) => {
+    const clean = name?.trim()
+    if (!clean) return
+    try {
+      await renameSession(id, clean)
+      setSessions(prev => prev.map(s => s.id === id ? { ...s, title: clean } : s))
+      await chromeService.setGroupMeta(await groupIdOf(id), { title: clean })
+      notify('Renamed in the Multiverse ✨')
+    } catch (err) {
+      console.error('Rename Error:', err.message)
+      notify(FAIL)
+    }
   }
 
   const handleColorChange = async (sessionId, color) => {
-    await updateSessionColor(sessionId, color)
-    setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, color } : s))
-    await chromeService.setGroupMeta(await groupIdOf(sessionId), { color: chromeColorOf(color) })
+    try {
+      await updateSessionColor(sessionId, color)
+      setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, color } : s))
+      await chromeService.setGroupMeta(await groupIdOf(sessionId), { color: chromeColorOf(color) })
+    } catch (err) {
+      console.error('Color Error:', err.message)
+      notify(FAIL)
+    }
   }
 
   const handleUngroup = async (id) => {
-    const gid = await groupIdOf(id)
-    if (gid == null) { notify("This workspace isn't open in the browser"); return }
-    await chromeService.ungroupGroup(gid)
-    await chromeService.clearLinkHint(id)
-    notify('Magic Unbound! 🔓')
+    try {
+      const gid = await groupIdOf(id)
+      if (gid == null) { notify("This workspace isn't open in the browser"); return }
+      await chromeService.ungroupGroup(gid)
+      await chromeService.clearLinkHint(id)
+      notify('Magic Unbound! 🔓')
+    } catch (err) {
+      console.error('Ungroup Error:', err.message)
+      notify(FAIL)
+    }
   }
 
   const handleCloseGroup = async (id) => {
-    const gid = await groupIdOf(id)
-    if (gid == null) { notify("This workspace isn't open in the browser"); return }
-    await chromeService.closeGroup(gid)
-    await chromeService.clearLinkHint(id)
-    notify('Mirror Dimension Cleared! 🧹')
+    try {
+      const gid = await groupIdOf(id)
+      if (gid == null) { notify("This workspace isn't open in the browser"); return }
+      await chromeService.closeGroup(gid)
+      await chromeService.clearLinkHint(id)
+      notify('Mirror Dimension Cleared! 🧹')
+    } catch (err) {
+      console.error('Close Error:', err.message)
+      notify(FAIL)
+    }
   }
 
-  // ── Append the active tab (joins the live group, gets AI-indexed) ──
+  // ── Append the active tab (joins the live group) ──
   const handleAppendCurrentTab = async (sessionId) => {
     const session = sessions.find(s => s.id === sessionId)
     if (!session) return
-    const tab = await chromeService.getActiveTab()
-    if (!tab?.url) return
-    if (session.tabs.some(t => urlKey(t.url) === urlKey(tab.url))) { notify('Already in this timeline'); return }
     try {
+      const tab = await chromeService.getActiveTab()
+      if (!tab?.url) return
+      if (session.tabs.some(t => urlKey(t.url) === urlKey(tab.url))) { notify('Already in this timeline'); return }
       const saved = await appendTabToSession(sessionId, tab.title, tab.url)
       await chromeService.addTabToGroup(tab.id, await groupIdOf(sessionId))
       notify('Tab Binded to Portal! 📝')
@@ -204,17 +237,17 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       await runInBackground([{ id: saved.id, title: saved.title, url: saved.url, content }], sessionId)
     } catch (err) {
       console.error('Append Error:', err.message)
+      notify(FAIL)
     }
   }
 
-  // ── Banish / undo (single-row changes; other tabs keep their AI data) ──
+  // ── Banish / undo ──
   const onRemoveTab = async (sessionId, url) => {
     const session = sessions.find(s => s.id === sessionId)
     const tab = session?.tabs.find(t => t.url === url)
     if (!tab) return
     try {
       await removeTabById(tab.id)
-      // if it is open in the live group, take it out too so the group doesn't look "out of sync"
       await chromeService.removeUrlFromGroup(await groupIdOf(sessionId), tab.url)
       setUndoInfo({ sessionId, tab })
       const updated = session.tabs.filter(t => t.id !== tab.id)
@@ -223,6 +256,7 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       setTimeout(() => setUndoInfo(null), 5000)
     } catch (err) {
       console.error('Remove Error:', err.message)
+      notify(FAIL)
     }
   }
 
@@ -238,35 +272,36 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       notify('Time Reversed! 🪄')
     } catch (err) {
       console.error('Undo Error:', err.message)
+      notify(FAIL)
     }
   }
 
   // ── Browser → saved: renames/recolors done while the popup was closed ──
   const drainBrowserUpdates = async () => {
-    const updates = await chromeService.takePendingGroupUpdates()
-    if (!updates.length) return
-    const { links } = await chromeService.getLinks(sessions)
-    const sessionOfGroup = Object.fromEntries(Object.entries(links).map(([sid, gid]) => [gid, sid]))
-    let changed = false
+    try {
+      const updates = await chromeService.takePendingGroupUpdates()
+      if (!updates.length) return
+      const { links } = await chromeService.getLinks(sessions)
+      const sessionOfGroup = Object.fromEntries(Object.entries(links).map(([sid, gid]) => [gid, sid]))
+      let changed = false
 
-    for (const gid of new Set(updates.map(u => u.chromeGroupId))) {
-      const session = sessions.find(s => s.id === sessionOfGroup[gid])
-      const meta = await chromeService.getGroupMeta(gid)   // read the group's current state, not a stale event
-      if (!session || !meta) continue
-      const next = {
-        title: meta.title || session.title,
-        color: sessionColorFromChrome(meta.color) || session.color
-      }
-      if (next.title === session.title && next.color === session.color) continue
-      try {
+      for (const gid of new Set(updates.map(u => u.chromeGroupId))) {
+        const session = sessions.find(s => s.id === sessionOfGroup[gid])
+        const meta = await chromeService.getGroupMeta(gid)
+        if (!session || !meta) continue
+        const next = {
+          title: meta.title || session.title,
+          color: sessionColorFromChrome(meta.color) || session.color
+        }
+        if (next.title === session.title && next.color === session.color) continue
         await updateSessionFromBrowser(session.id, next)
         setSessions(prev => prev.map(s => s.id === session.id ? { ...s, ...next } : s))
         changed = true
-      } catch (err) {
-        console.error('[sync]', err.message)
       }
+      if (changed) notify('Synced from browser ✦')
+    } catch (err) {
+      console.error('[sync]', err.message)   // background housekeeping: no toast
     }
-    if (changed) notify('Synced from browser ✦')
   }
 
   // ── Browser group gained/lost tabs ──
@@ -283,6 +318,7 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       notify('Saved group updated ✦')
     } catch (err) {
       console.error('Update failed:', err.message)
+      notify(FAIL)
     }
   }
 
@@ -292,6 +328,7 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       notify('Browser group restored to saved version ✦')
     } catch (err) {
       console.error('Revert failed:', err.message)
+      notify(FAIL)
     }
   }
 
@@ -303,11 +340,12 @@ export function useWorkspace(user, sessionRestoreCounts, notify) {
       notify(`Indexing ${missing.length} tabs in background ✦`)
     } catch (err) {
       console.error('Reindex failed:', err.message)
+      notify(FAIL)
     }
   }
 
   return {
-    sessions, loaded, cleanSlate, setCleanSlate, undoInfo, indexStats,
+    sessions, loaded, loadError, cleanSlate, setCleanSlate, undoInfo, indexStats,
     syncWorkspaces, handleSave, importGroup, handleRestore, handleDelete, handleRename,
     handleColorChange, handleUngroup, handleCloseGroup, handleAppendCurrentTab,
     onRemoveTab, handleUndo, drainBrowserUpdates, applyGroupDrift, revertGroupDrift, reindexMissing
