@@ -1,388 +1,285 @@
-# Strange Tabs — AI-Powered Cloud Workspace Manager
+# Strange Tabs — Cloud Workspace & Tab Group Manager
 
-Strange Tabs is a browser extension that transforms browser tabs into intelligent, cloud-synchronized workspaces.
+Strange Tabs is a Chrome Extension (Manifest V3) that transforms browser tabs into cloud-synchronized workspaces linked to native browser Tab Groups.
 
-Instead of simply saving tabs, Strange Tabs organizes them into native browser Tab Groups, synchronizes them across devices using Supabase, and uses AI to summarize page content, generate vector embeddings, and enable semantic search across previously saved workspaces.
+Instead of simply bookmarking tabs, Strange Tabs dynamically links saved sessions to live Tab Groups, synchronizes them across devices via Supabase, detects group drift when the popup is open, and provides fast keyword search across all saved workspaces.
 
----
+> **v1.0 Launch Focus:** AI features (summarization, vector embeddings, and semantic search) are temporarily **paused** to keep v1.0 fast, zero-cost, privacy-minimal, and straightforward to review on the Chrome Web Store. Core workspace sync and keyword search are live; local/on-device AI is planned for a future release (v2).
 
 # ✨ Features
 
-## 📂 Save Browser Workspaces
+## 📂 Atomic Cloud Workspaces
 
-Save all active non-pinned tabs as a workspace with a single click.
+Save selected non-pinned tabs as a workspace in a single atomic database transaction (`create_session_with_tabs`).
 
 Each workspace stores:
 
-- Tab title
-- URL
-- AI summary
-- Raw extracted page content
-- Vector embedding
+* Title and portal color (mapped directly to Chrome's 9 native Tab Group colors)
 
----
+* Tab titles and URLs
 
-## 🧠 AI-Powered Workspace Intelligence
+## 🔗 Reliable URL-Based Group Linking
 
-Every saved tab is automatically processed in the background.
+Instead of relying on fragile browser-assigned group IDs in the cloud, Strange Tabs dynamically links saved workspaces to live Tab Groups using normalized URL overlap and title matching (`groupMatching.js`).
 
-The AI pipeline:
+* Survives browser restarts and cross-device syncing (Chrome & Microsoft Edge)
 
-- Extracts readable page content
-- Generates concise summaries using Gemini
-- Creates semantic embeddings
-- Stores embeddings in PostgreSQL using pgvector
+* Stores ephemeral group hints in `chrome.storage.session` (auto-cleared on restart)
 
-This enables intelligent search instead of traditional keyword matching.
+* Live status chips on every card: **Saved only**, **● Open**, and **● Out of sync**
 
----
+## 🔄 Drift Detection & Two-Way Sync
 
-## 🔍 Semantic Search
+When the popup is open and an active browser group diverges from its saved version, Strange Tabs flags it with an actionable banner:
 
-Search using natural language.
+* **Update saved:** Overwrites the cloud workspace with the browser group's current tabs
 
-Example searches:
+* **Revert browser:** Restores missing saved tabs into the group and ungroups extra tabs (without closing them)
 
-- "React authentication"
-- "LeetCode binary search"
-- "Machine learning notes"
-- "Vacation planning"
+* **Ignore:** Dismisses the banner for that specific diff signature until something else changes
 
-Instead of matching keywords, Strange Tabs finds conceptually similar workspaces using vector similarity search.
+Renames and color changes made directly inside Chrome Tab Groups are queued and applied the next time the popup opens.
 
----
+## 📥 Import Unsaved Groups
+
+Open tab groups created manually in the browser appear under **Open in this browser, not saved** and can be imported into Strange Tabs with one click.
+
+## ✧ Sanctum Command Menu (`⋮`)
+
+Each workspace card includes a clean contextual menu for:
+
+* Renaming and changing portal colors (with live Chrome sync)
+
+* Focusing an open group or manifesting a saved workspace
+
+* Appending the active tab directly to an existing timeline
+
+* Severing (ungrouping) or collapsing (closing) open groups
+
+* Deleting saved-only or deleting + closing open tabs
+
+Clicking any saved tab row jumps straight to the open tab—or opens it inside the linked group if closed.
+
+## 🔍 Fast Keyword Search
+
+Search saved tabs instantly by title or URL using PostgreSQL keyword matching (`search_tabs_keyword`).
+
+*(Semantic "Meaning" search and AI summaries are currently paused for v1.0 and will return in a future update.)*
 
 ## 🔄 Smart Restoration
 
 When restoring a workspace:
 
-- Existing open tabs are reused
-- Duplicate tabs are avoided
-- Missing tabs are recreated automatically
-- Tabs are restored as native browser Tab Groups
+* Already-open linked groups are focused instead of duplicated
 
----
+* Existing ungrouped matching tabs in the window are reused
 
-## ☁️ Cloud Synchronization
+* Missing tabs are recreated automatically as a native browser Tab Group
 
-Workspaces are synchronized through Supabase.
+## 🧹 Clean Slate Protocol & ↩️ Temporal Undo Buffer
 
-Users can:
+* **Clean Slate Protocol:** Optionally close saved tabs after creating a workspace while keeping the browser open with a safe fallback tab
 
-- Sign in once
-- Access workspaces across browsers
-- Restore sessions from any supported installation
-
-(Currently tested on Chrome and Microsoft Edge.)
-
----
+* **Temporal Undo Buffer:** Accidentally banish a tab? Restore it within a 5-second recovery window (automatically re-added to the open browser group too)
 
 ## 🔐 Secure Authentication
 
-Authentication is handled by Supabase Auth.
+Authentication is handled by Supabase Auth:
 
-Features include:
+* User-scoped Row Level Security (RLS) in PostgreSQL
 
-- Secure session management
-- Protected Edge Functions
-- Server-side AI requests
-- No Gemini API key exposed to the client
+* No third-party AI API keys exposed or required in v1.0
 
----
-
-## 🧹 Clean Slate Protocol
-
-Optionally remove restored tabs after saving while keeping the browser alive with a safe fallback tab.
-
----
-
-## ↩️ Temporal Undo Buffer
-
-Accidentally remove a tab?
-
-Restore it within a 5-second recovery window.
-
----
-
-## 🎨 Native Tab Group Support
-
-Each workspace restores as a real browser Tab Group.
-
-Supports:
-
-- Group restoration
-- Group rename
-- Color synchronization
-- Ungroup
-- Close group
-
----
-
-## 🔄 Browser Sync
-
-Changes made directly inside native browser Tab Groups (title/color) are synchronized back to the cloud automatically.
-
----
-
-## 📑 Selective Workspace Saving
-
-Before saving, users can:
-
-- View all available tabs
-- Ignore already-grouped tabs
-- Select only desired tabs
-
----
+* Auth tokens are automatically cleared from extension storage on sign-out
 
 # 🏗️ Architecture
 
-The project follows a modular service-oriented architecture.
+The project follows a modular, service-oriented architecture:
 
 ```
 src
-│
-├── extractors
+├── assets
+│   ├── mysticalEffect.css
+│   └── react.svg
+├── components
+│   ├── auth
+│   │   └── AuthUI.jsx
+│   ├── common
+│   │   ├── EyeOfAgamotto.jsx
+│   │   ├── Mandala.jsx
+│   │   ├── Mystics.jsx
+│   │   ├── Notification.jsx
+│   │   └── sessionColors.js
+│   ├── layout
+│   │   └── Header.jsx
+│   ├── search
+│   │   └── StrangeSearch.jsx
+│   ├── session
+│   │   ├── SessionItem.jsx
+│   │   ├── SessionList.jsx
+│   │   ├── TabGroup.jsx
+│   │   └── UnsavedGroups.jsx
+│   └── tabs
+│       └── TabSelector.jsx
+├── extractors            # Dormant in v1.0 (reserved for future AI indexing)
 │   ├── fallbackExtractor.js
 │   ├── index.js
 │   ├── readabilityExtractor.js
-│   ├── semanticExtractor.js
-│  
-├── components
-│   ├── auth
-│   ├── common
-│   ├── layout
-│   ├── search
-│   ├── session
-│   └── tabs
-│
+│   └── semanticExtractor.js
 ├── hooks
 │   ├── useAnalytics.js
-│   └── ...
-│
+│   ├── useAuth.js
+│   ├── useChromeTabs.js
+│   ├── useGroupStatus.js
+│   ├── useSessions.js
+│   ├── useUndo.js
+│   └── useWorkspace.js
+├── lib
+│   └── supabase.js
 ├── services
-│   ├── aiService.js
+│   ├── aiService.js      # Dormant in v1.0 (AI paused)
 │   ├── chromeService.js
 │   ├── sessionService.js
 │   └── syncService.js
-│
-├── lib
-│   └── supabase.js
-│
-└── App.jsx
+├── store
+│   └── sessionStore.js
+├── utils
+│   └── groupMatching.js
+├── App.css
+├── App.jsx
+├── contentScript.js
+├── index.css
+└── main.jsx
+
+supabase
+├── functions             # Dormant in v1.0 (reserved for future cloud AI)
+└── config.toml
+
 ```
 
-### Responsibilities
+### Core Responsibilities
 
-### App.jsx
+* **`utils/groupMatching.js`:** URL normalization (strips tracking params), Jaccard/containment scoring, and 1-to-1 session-to-group matching.
 
-- Authentication flow
-- State management
-- UI orchestration
-- Workspace lifecycle
+* **`services/chromeService.js`:** Encapsulates `chrome.tabs`, `chrome.tabGroups`, `chrome.windows`, `chrome.storage.session`, group snapshots, and revert/focus logic.
 
-### chromeService.js
+* **`services/sessionService.js`:** Supabase CRUD, atomic `create_session_with_tabs` RPC, and keyword search.
 
-Encapsulates all browser APIs.
+* **`hooks/useGroupStatus.js`:** Chrome event listeners (active while the popup is open), drift diffing, dismissal tracking, and unlinked group discovery.
 
-Responsible for:
+* **`hooks/useWorkspace.js`:** Workspace lifecycle, undo buffer, and browser-to-cloud sync draining.
 
-- chrome.tabs
-- chrome.tabGroups
-- chrome.windows
-- native browser synchronization
-
----
-
-### sessionService.js
-
-Responsible for:
-
-- CRUD operations
-- Supabase communication
-- pgvector queries
-- Workspace synchronization
-
----
-
-### aiService.js
-
-Responsible for:
-
-- Calling Supabase Edge Functions
-- AI summarization
-- Embedding generation
-- Batch processing
-- Retry handling
-
----
-
-### Supabase Edge Function
-
-Acts as the secure backend.
-
-Responsibilities:
-
-- User authentication verification
-- Gemini API communication
-- Summary generation
-- Embedding generation
-- AI workspace naming
-
-No AI API keys are exposed to the browser.
-
----
+* **`services/aiService.js` & `extractors/`:** Currently dormant while AI features are paused for v1.0.
 
 # ⚙️ Tech Stack
 
-## Frontend
+* **Frontend:** React, Vite, Tailwind CSS v4
 
-- React
-- Vite
-- Tailwind CSS v4
+* **Backend / Database:** Supabase (PostgreSQL + Auth + RLS)
 
-## Backend
+* **Browser APIs:** Chrome Extensions Manifest V3 (`chrome.tabs`, `chrome.tabGroups`, `chrome.storage`)
 
-- Supabase Edge Functions (Deno)
-
-## Database
-
-- PostgreSQL
-- pgvector
-
-## Authentication
-
-- Supabase Auth
-
-## AI
-
-- Gemini 2.5 Flash
-- Gemini Embedding Model
-
-## Browser APIs
-
-- Chrome Extensions Manifest V3
-- chrome.tabs
-- chrome.tabGroups
-- chrome.storage
-
----
+* **AI (Paused for v1.0 / Planned for v2):** Local embeddings (`Transformers.js`), Chrome Built-in `Summarizer` API, or optional BYOK Gemini
 
 # 🚀 Installation
 
-## Clone Repository
+## 1. Clone & Install
 
-```bash
+```
 git clone https://github.com/shivangi989/strange-tabs-react.git
 cd strange-tabs-react
-```
-
----
-
-## Install Dependencies
-
-```bash
 npm install
+
 ```
 
----
+## 2. Configure Environment Variables
 
-## Configure Environment Variables
+Create a `.env` file in the root directory:
 
-Create a `.env` file.
-
-```env
+```
 VITE_SUPABASE_URL=YOUR_PROJECT_URL
 VITE_SUPABASE_ANON_KEY=YOUR_ANON_KEY
+
 ```
 
-Gemini API keys are stored securely inside Supabase Edge Functions and are **not** required in the frontend.
+*(No AI API keys are needed to run Strange Tabs v1.0.)*
 
----
+## 3. Build & Load Extension
 
-## Build
-
-```bash
+```
 npm run build
-```
-
----
-
-## Load Extension
-
-Open
 
 ```
-chrome://extensions
-```
 
-Enable
+1. Open `chrome://extensions`
 
-- Developer Mode
+2. Enable **Developer Mode**
 
-Click
+3. Click **Load Unpacked**
 
-```
-Load Unpacked
-```
-
-Select
-
-```
-dist/
-```
-
----
-
-# 📊 Current Capabilities
-
-✅ Cloud-synchronized workspaces
-
-✅ Native browser Tab Groups
-
-✅ Smart restoration without duplicates
-
-✅ AI-generated summaries
-
-✅ Semantic search
-
-✅ Vector embeddings
-
-✅ Secure authentication
-
-✅ Cross-browser support (Chrome & Microsoft Edge)
-
----
+4. Select the `dist/` folder
 
 # 🛣️ Roadmap
 
-### Phase 1
+### Phase 0 & 1 — Core & Reliable Sync (Done)
 
-- [x] Workspace Manager
-- [x] Cloud Synchronization
-- [x] Authentication
-- [x] Smart Restore
-- [x] Native Tab Groups
+* \[x\] Cloud-synchronized workspaces & atomic saves (`create_session_with_tabs`)
 
----
+* \[x\] Native browser Tab Groups with 9-color sync
 
-### Phase 2
+* \[x\] URL-based dynamic group linking (restart- & cross-device-safe)
 
-- [x] AI Summaries
-- [x] Embeddings
-- [x] Semantic Search
-- [x] Edge Function Backend
+* \[x\] Drift detection when popup is open (**Update saved**, **Revert browser**, **Ignore**)
 
----
+* \[x\] Import unsaved browser groups
 
-### Phase 3
+* \[x\] Sanctum command menu (`⋮`), clickable tab rows, and Tailwind v4 cursor polish
 
-- [ ] AI-generated workspace names
-- [ ] Workspace recommendations
-- [ ] Similar workspace detection
-- [ ] Automatic workspace clustering
+* \[x\] Fast keyword search across saved tabs
 
+### Phase 2 — v1.0 Launch Blockers (Current Focus)
 
----
+* \[ \] Forgot-password code flow with real SMTP
+
+* \[ \] Privacy policy page & first-run onboarding
+
+* \[ \] Permission audit, store screenshots & clean-profile test
+
+* \[ \] Submit **v1.0** to the Chrome Web Store
+
+### Phase 3 — Core Expansion (v1.1)
+
+* \[ \] Save and restore all windows
+
+* \[ \] Duplicate tab highlighting & "Remove duplicates"
+
+* \[ \] Close tabs directly from the selector
+
+* \[ \] Auto-archive inactive tabs (with whitelist, save+discard default, and recently archived restore list)
+
+### Phase 4 — Power User Features (v1.2)
+
+* \[ \] JSON export/import & share as URL list
+
+* \[ \] Keyboard shortcuts via manifest commands
+
+* \[ \] Manual Suspend Group & pinned-tab support
+
+* \[ \] Realtime sync with Supabase Realtime
+
+### Phase 5 — AI & Differentiators (v2 — Coming Later)
+
+* \[ \] On-device local embeddings (`Transformers.js` + Offscreen Document)
+
+* \[ \] Chrome Built-in `Summarizer` API with optional BYOK Gemini fallback
+
+* \[ \] AI opt-in toggle & domain exclusions list (e.g., banking/private sites)
+
+* \[ \] Semantic search ("Meaning" & "Smart" modes)
+
+* \[ \] AI "related tabs" grouping suggestions & auto workspace naming
+
+* \[ \] Near-duplicate detection & Chrome Side Panel UI
 
 # 👤 Author
 
@@ -390,17 +287,11 @@ dist/
 
 B.Tech — Engineering & Computational Mechanics
 
-Motilal Nehru National Institute of Technology Allahabad
+Motilal Nehru National Institute of Technology Allahabad (Class of 2028)
 
-Class of 2028
+* GitHub: <https://github.com/shivangi989>
 
-GitHub:
-https://github.com/shivangi989
-
-LinkedIn:
-https://www.linkedin.com/in/shivangisingh98/
-
----
+* LinkedIn: <https://www.linkedin.com/in/shivangisingh98/>
 
 # 📄 License
 
